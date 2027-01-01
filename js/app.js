@@ -2,6 +2,11 @@
   const {
     escapeHtml,
     estTokens,
+    checkWebLLMAdapter,
+    describeError,
+    checkGgufFile,
+    describeGgufFileError,
+    streamLiteRTResponse,
     redactPII,
     sha256,
     renderMarkdown,
@@ -1477,15 +1482,13 @@
   async function loadWebLLM() {
     try { assertRemoteAllowed('WebLLM runtime/model download'); }
     catch (error) { return toast(error.message, 'warn'); }
-    if (!hwInfo.webgpu) {
-      toast('WebGPU is required for WebLLM', 'err');
-      return;
-    }
     const sel = $('webllmModelSelect').value;
     const modelId = sel === 'custom' ? $('webllmCustomInput').value.trim() : sel;
     if (!modelId) return toast('Enter a valid MLC model ID', 'warn');
     try {
       setStatus('Loading WebLLM…', 'warn');
+      setRuntimeProgress('Checking WebGPU compatibility…', 0, true);
+      await checkWebLLMAdapter(navigator.gpu);
       setRuntimeProgress('Importing @mlc-ai/web-llm…', 5, true);
       const webllm = await import('https://esm.run/@mlc-ai/web-llm');
       webllmEngine = await webllm.CreateMLCEngine(modelId, {
@@ -1506,33 +1509,51 @@
     }
   }
 
-  async function loadWllamaFromDisk(file) {
-    if (!file) return;
+  async function loadWllamaFromDisk(fileList) {
+    const files = [...(fileList || [])];
+    if (!files.length) return;
+    const file = files.find(f => /-00001-of-\d+\.gguf$/i.test(f.name)) || files[0];
+    const label = files.length > 1 ? `${file.name} (+${files.length - 1} parts)` : file.name;
+    const input = $('wllamaFileInput');
+    input.disabled = true;
+    let instance;
     try {
       assertRemoteAllowed('wllama runtime download');
       setStatus('Loading GGUF…', 'warn');
-      setRuntimeProgress(`Importing wllama for ${file.name}…`, 15, true);
+      setRuntimeProgress(`Checking ${label}…`, 0, true);
+      for (const part of files) await checkGgufFile(part);
+      setRuntimeProgress(`Importing wllama for ${label}…`, 15, true);
       const { Wllama } = await import('https://cdn.jsdelivr.net/npm/@wllama/wllama@2/esm/index.js');
       if (wllamaInstance) {
         try { await wllamaInstance.exit(); }
         catch (error) { toast(`Previous wllama session did not close cleanly: ${error.message}`, 'warn'); }
       }
-      wllamaInstance = new Wllama({
+      wllamaInstance = null;
+      instance = new Wllama({
         'single-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2/esm/single-thread/wllama.wasm',
         'multi-thread/wllama.wasm': 'https://cdn.jsdelivr.net/npm/@wllama/wllama@2/esm/multi-thread/wllama.wasm'
       });
-      await wllamaInstance.loadModel([file], {
+      await instance.loadModel(files, {
         n_ctx: Number($('wllamaCtxSelect').value) || 4096,
         n_gpu_layers: hwInfo.webgpu ? Number($('wllamaGpuInput').value) : 0
       });
+      wllamaInstance = instance;
       syncEngineUI('wllama');
       setStatus('wllama Ready', 'ok');
-      setRuntimeProgress(`Loaded ${file.name}`, 100, true);
-      toast(`GGUF loaded: ${file.name}`, 'ok');
+      setRuntimeProgress(`Loaded ${label}`, 100, true);
+      toast(`GGUF loaded: ${label}`, 'ok');
     } catch (err) {
+      const detail = describeGgufFileError(err);
       setStatus('wllama Failed', 'err');
-      setRuntimeProgress(`Error: ${err.message}`, 0, true);
-      toast(`wllama error: ${err.message}`, 'err');
+      setRuntimeProgress(`Error: ${detail}`, 0, true);
+      toast(`wllama error: ${detail}`, 'err');
+      if (instance && wllamaInstance !== instance) {
+        try { await instance.exit(); }
+        catch (error) { console.warn('Failed to release the partially loaded GGUF model.', error); }
+      }
+    } finally {
+      input.value = '';
+      input.disabled = false;
     }
   }
 
@@ -1576,9 +1597,19 @@
   async function loadTransformers() {
     const modelId = $('transformersModelSelect').value;
     const device = ($('transformersDeviceSelect').value === 'webgpu' && hwInfo.webgpu) ? 'webgpu' : 'wasm';
-    const dtype = $('transformersDtypeSelect').value;
+    const selectedDtype = $('transformersDtypeSelect').value;
+    const dtype = device === 'wasm' && selectedDtype === 'q4f16' ? 'q8' : selectedDtype;
     try {
       assertRemoteAllowed('Transformers.js runtime/model download');
+    } catch (error) {
+      return toast(error.message, 'warn');
+    }
+    try {
+      if (device !== $('transformersDeviceSelect').value || dtype !== selectedDtype) {
+        $('transformersDeviceSelect').value = device;
+        $('transformersDtypeSelect').value = dtype;
+        toast(`Using Transformers.js with ${device} / ${dtype} for CPU compatibility.`, 'warn');
+      }
       setStatus('Loading ONNX…', 'warn');
       setRuntimeProgress('Importing Transformers.js…', 5, true);
       const { pipeline, TextStreamer } = await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3/dist/transformers.min.js');
@@ -1598,29 +1629,47 @@
       setRuntimeProgress(`Loaded ${modelId}`, 100, true);
       toast(`Transformers.js ready: ${modelId}`, 'ok');
     } catch (err) {
+      console.error(`Transformers.js model load failed (${modelId}, ${device}, ${dtype})`, err);
+      const nextStep = device === 'webgpu'
+        ? 'Try device wasm and dtype q8.'
+        : 'Try the smaller SmolLM2-135M model with dtype q8, or use wllama (GGUF).';
+      const message = `${describeError(err)} (${device} / ${dtype}) ${nextStep}`;
       setStatus('ONNX Failed', 'err');
-      setRuntimeProgress(`Error: ${err.message}`, 0, true);
-      toast(`Transformers.js error: ${err.message}`, 'err');
+      setRuntimeProgress(`Error: ${message}`, 0, true);
+      toast(`Transformers.js error: ${message}`, 'err');
     }
   }
 
   async function loadLitert() {
     if (!hwInfo.webgpu) return toast('LiteRT-LM requires WebGPU', 'err');
+    const model = $('litertFileInput').files[0] || $('litertUrlInput').value.trim();
+    if (!model) return toast('Enter a LiteRT-LM model URL or choose a local .litertlm file.', 'warn');
+    const button = $('loadLitertBtn');
+    if (button.disabled) return;
     try {
-      assertRemoteAllowed('LiteRT-LM runtime/model download');
+      assertRemoteAllowed(typeof model === 'string' ? 'LiteRT-LM runtime/model download' : 'LiteRT-LM runtime download');
+      button.disabled = true;
       setStatus('Loading LiteRT-LM…', 'warn');
       setRuntimeProgress('Importing @litert-lm/core…', 20, true);
-      const mod = await import('https://cdn.jsdelivr.net/npm/@litert-lm/core/+esm');
-      const url = $('litertUrlInput').value.trim();
-      litertEngine = (typeof mod.create === 'function' && url) ? await mod.create({ modelUrl: url }) : mod;
+      const { Engine } = await import('https://cdn.jsdelivr.net/npm/@litert-lm/core@0.21.0/+esm');
+      if (litertEngine) {
+        const previousEngine = litertEngine;
+        litertEngine = null;
+        await previousEngine.close();
+      }
+      setRuntimeProgress('Loading LiteRT-LM model…', 30, true);
+      litertEngine = await Engine.create({ model });
       syncEngineUI('litert');
       setStatus('LiteRT-LM Loaded', 'ok');
       setRuntimeProgress('LiteRT-LM initialized', 100, true);
       toast('LiteRT-LM initialized', 'ok');
     } catch (err) {
-      setStatus('LiteRT-LM Unavailable', 'warn');
-      setRuntimeProgress(`Note: ${err.message}`, 0, true);
-      toast(`LiteRT-LM note: ${err.message}`, 'warn');
+      const detail = describeError(err);
+      setStatus('LiteRT-LM Failed', 'err');
+      setRuntimeProgress(`Error: ${detail}`, 0, true);
+      toast(`LiteRT-LM error: ${detail}`, 'err');
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -1678,7 +1727,11 @@
       }) : undefined;
       const out = await transformersPipe([{ role: 'system', content: systemPrompt }, { role: 'user', content: prompt }], {
         max_new_tokens: Number(settings.maxOutputTokens) || 256,
+        do_sample: samplingMode !== 'most-predictable',
         temperature: Math.max(0.1, temp),
+        top_k: topK,
+        repetition_penalty: 1.15,
+        no_repeat_ngram_size: 8,
         streamer,
         signal
       });
@@ -1692,17 +1745,16 @@
     }
 
     if (settings.engine === 'litert') {
-      if (!litertEngine || typeof litertEngine.prompt !== 'function') {
+      if (!litertEngine) {
         throw new Error('LiteRT-LM engine is not ready. Open Settings to initialize a .litertlm model.');
       }
-      const res = await litertEngine.prompt(prompt, {
+      return streamLiteRTResponse(litertEngine, {
+        prompt,
+        systemPrompt,
         signal,
+        onChunk,
         maxOutputTokens: Number(settings.maxOutputTokens) || 512
       });
-      throwIfAborted(signal);
-      const full = String(res || '');
-      onChunk?.(full);
-      return full;
     }
 
     if (settings.engine === 'lmstudio') {
@@ -2281,7 +2333,7 @@
     $('wllamaRepoInput').value = r;
     $('wllamaFilenameInput').value = f;
   };
-  $('wllamaFileInput').onchange = (e) => loadWllamaFromDisk(e.target.files?.[0]);
+  $('wllamaFileInput').onchange = (e) => loadWllamaFromDisk(e.target.files);
   $('loadWllamaHfBtn').onclick = loadWllamaFromHF;
 
   $('loadTransformersBtn').onclick = loadTransformers;

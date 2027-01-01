@@ -6,7 +6,6 @@
   <title>Local Browser AI Studio</title>
   <meta name="theme-color" content="#090d16" />
   <meta name="description" content="A private, local-first AI studio that runs in your browser." />
-  <link rel="manifest" href="pwa/manifest.webmanifest" />
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="assets/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -765,7 +764,7 @@
         </div>
         <input id="webllmCustomInput" type="text" aria-label="Custom WebLLM model ID" placeholder="Custom MLC ID (e.g. Qwen2.5-0.5B-Instruct-q4f16_1-MLC)" style="display:none;" />
         <button id="loadWebLLMBtn" class="primary">Load WebLLM Model</button>
-        <p style="font-size:11px;color:var(--text-dim);">Lazy-loads from <code>esm.run/@mlc-ai/web-llm</code>. Requires WebGPU.</p>
+        <p style="font-size:11px;color:var(--text-dim);">Lazy-loads from <code>esm.run/@mlc-ai/web-llm</code>. Requires WebGPU with at least 10 storage buffers per shader stage.</p>
       </div>
 
       <!-- 3. wllama GGUF Panel -->
@@ -773,7 +772,7 @@
         <strong style="font-size:12.5px;color:var(--sky);">wllama (GGUF · llama.cpp)</strong>
         <div class="field">
           <label for="wllamaFileInput">Local .gguf File from Disk</label>
-          <input id="wllamaFileInput" type="file" accept=".gguf" aria-label="Local GGUF model file" />
+          <input id="wllamaFileInput" type="file" accept=".gguf" multiple aria-label="Local GGUF model file or split GGUF parts" />
         </div>
         <div class="field">
           <label for="wllamaPresetSelect">Hugging Face Quick-Pick</label>
@@ -844,7 +843,7 @@
           <input id="litertFileInput" type="file" accept=".litertlm" aria-label="Local LiteRT model file" />
         </div>
         <button id="loadLitertBtn" class="primary">Initialize LiteRT-LM</button>
-        <p style="font-size:11px;color:var(--text-dim);">Lazy-loads <code>https://cdn.jsdelivr.net/npm/@litert-lm/core/+esm</code> on demand.</p>
+        <p style="font-size:11px;color:var(--text-dim);">Requires WebGPU. A selected local model takes precedence over the URL. The runtime loads from jsDelivr.</p>
       </div>
 
       <!-- 6. LM Studio / OpenAI-Compatible Panel -->

@@ -11,6 +11,75 @@ window.LBAIUtils = (() => {
     return Math.ceil((text || '').length / 4);
   }
 
+  async function checkWebLLMAdapter(gpu) {
+    const adapter = await gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    const alternative = 'Try an updated browser or use Transformers.js with wasm and q8, or wllama (GGUF).';
+    if (!adapter) throw new Error(`WebLLM could not find a WebGPU adapter. ${alternative}`);
+    const limit = adapter.limits.maxStorageBuffersPerShaderStage;
+    if (limit < 10) {
+      throw new Error(`WebLLM requires 10 storage buffers per shader stage, but this browser/GPU reports ${limit}. ${alternative}`);
+    }
+  }
+
+  function describeError(error) {
+    const detail = typeof error?.message === 'string' && error.message.trim()
+      ? error.message
+      : String(error ?? '').trim();
+    return detail && detail !== '[object Object]' ? detail : 'The runtime did not provide error details.';
+  }
+
+  // wllama's in-memory file system uses 32-bit offsets, so each GGUF part must stay below 2 GiB.
+  const WLLAMA_MAX_FILE_BYTES = 2 ** 31 - 1;
+
+  async function checkGgufFile(file) {
+    if (!file?.size) throw new Error(`${file?.name || 'The selected file'} is empty. Choose a completed .gguf model download.`);
+    if (file.size > WLLAMA_MAX_FILE_BYTES) {
+      throw new Error(`${file.name} is ${(file.size / 2 ** 30).toFixed(1)} GiB. wllama can only load GGUF files smaller than 2 GiB; pick a smaller quantization or select every part of a split GGUF (…-00001-of-0000N.gguf).`);
+    }
+    const header = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+    if (String.fromCharCode(...header) !== 'GGUF') {
+      throw new Error(`${file.name} does not have a GGUF header. Choose a completed .gguf model download.`);
+    }
+  }
+
+  function describeGgufFileError(error) {
+    const detail = describeError(error);
+    if (error?.name === 'SecurityError' || /\bfiles are unsafe for access\b|\btoo many calls are being made on file resources\b/i.test(detail)) {
+      return 'Chrome was denied access to the selected GGUF. Move it to a plain local folder (not iCloud Drive or a cloud-synced Desktop/Documents folder), make sure it is fully downloaded, allow Chrome under System Settings → Privacy & Security → Files and Folders, then select it again. Or use Load GGUF from Hugging Face instead.';
+    }
+    if (error?.name === 'NotReadableError' || (error?.name === 'TypeError' && /network error/i.test(detail))) {
+      return 'The selected GGUF changed, moved, or finished downloading after it was chosen. Select the file again.';
+    }
+    return detail;
+  }
+
+  async function streamLiteRTResponse(engine, { prompt, systemPrompt, maxOutputTokens, onChunk, signal }) {
+    signal?.throwIfAborted();
+    const conversation = await engine.createConversation({
+      systemMessage: systemPrompt,
+      sessionConfig: { maxOutputTokens }
+    });
+    const cancel = () => conversation.cancel();
+    try {
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', cancel, { once: true });
+      let full = '';
+      for await (const chunk of conversation.sendMessageStream(prompt)) {
+        signal?.throwIfAborted();
+        const text = (chunk.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
+        if (text) {
+          full += text;
+          onChunk?.(full);
+        }
+      }
+      signal?.throwIfAborted();
+      return full;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      await conversation.close();
+    }
+  }
+
   const PERSISTED_SCHEMA_VERSION = 1;
   function parseVersionedJson(raw) {
     const parsed = JSON.parse(raw);
@@ -226,6 +295,11 @@ window.LBAIUtils = (() => {
   return {
     escapeHtml,
     estTokens,
+    checkWebLLMAdapter,
+    describeError,
+    checkGgufFile,
+    describeGgufFileError,
+    streamLiteRTResponse,
     redactPII,
     sha256,
     renderMarkdown,

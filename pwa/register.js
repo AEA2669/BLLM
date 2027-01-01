@@ -7,6 +7,13 @@
   let installPrompt = null;
   let registration = null;
 
+  if (location.protocol === 'https:' || location.protocol === 'http:') {
+    const manifest = document.createElement('link');
+    manifest.rel = 'manifest';
+    manifest.href = './pwa/manifest.webmanifest';
+    document.head.appendChild(manifest);
+  }
+
   function setOfflineState(offline) {
     offlineBanner.hidden = !offline;
     if (offline) showNetworkNotification('You’re offline', 'The studio shell is available. Remote model libraries may need a connection.');

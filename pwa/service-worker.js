@@ -1,4 +1,4 @@
-const CACHE_NAME = 'local-browser-ai-studio-v16';
+const CACHE_NAME = 'local-browser-ai-studio-v19';
 const APP_SHELL = [
   './bllm.html',
   './pwa/offline.html',
