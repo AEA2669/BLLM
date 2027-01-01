@@ -1,0 +1,910 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Local Browser AI Studio</title>
+  <meta name="theme-color" content="#090d16" />
+  <meta name="description" content="A private, local-first AI studio that runs in your browser." />
+  <link rel="manifest" href="pwa/manifest.webmanifest" />
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="assets/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div class="app-shell">
+    <!-- Left Collapsible Sidebar -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <button id="newChatBtn" class="primary" style="width:100%;">+ New Chat</button>
+        <input id="searchChatsInput" type="search" placeholder="Search titles &amp; messages…" aria-label="Search conversations by title or message" autocomplete="off" />
+        <div class="chat-filters">
+          <select id="chatFilterSelect" aria-label="Filter conversations">
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+            <option value="all">All chats</option>
+          </select>
+          <select id="chatLabelFilter" aria-label="Filter by label">
+            <option value="">All labels</option>
+          </select>
+        </div>
+        <div id="privacyReviewModal" class="modal-backdrop" aria-hidden="true">
+          <div class="modal" role="dialog" aria-modal="true" aria-labelledby="privacyReviewTitle">
+            <div class="modal-header">
+              <strong id="privacyReviewTitle">Review sensitive text</strong>
+            </div>
+            <div class="modal-body">
+              <p id="privacyReviewSummary"></p>
+              <textarea id="privacyReviewText" rows="8" readonly aria-label="Redacted message preview"></textarea>
+              <div class="storage-recovery-actions">
+                <button id="privacySendRedactedBtn" class="primary">Send redacted version</button>
+                <button id="privacySendOriginalBtn">Send as written</button>
+                <button id="privacyCancelBtn">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-section-title">
+        <span>Conversations</span>
+        <span id="chatCountBadge" class="mono">0</span>
+      </div>
+      <div id="chatList" class="chat-list"></div>
+
+      <!-- Local RAG Knowledge Base -->
+      <div class="rag-box">
+        <div class="sidebar-section-title" style="padding:0;">
+          <span>Local RAG (IndexedDB)</span>
+          <label style="font-weight:500;display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+            <input id="ragEnabledToggle" type="checkbox" checked /> On
+          </label>
+        </div>
+        <button id="ragDropzone" class="rag-dropzone" type="button" aria-controls="ragFileInput">Drop .txt, .md, .csv, .html, or .pdf here</button>
+        <input id="ragFileInput" type="file" accept=".txt,.md,.csv,.json,.html,.htm,.pdf" multiple hidden aria-label="Choose local knowledge files" />
+        <button id="semanticRagBtn" type="button" class="ghost">Load local semantic search</button>
+        <span id="semanticRagStatus" class="rag-semantic-status" role="status">Keyword retrieval active</span>
+        <div class="rag-tools">
+          <label for="ragStrategySelect">Retrieval strategy</label>
+          <select id="ragStrategySelect">
+            <option value="keyword">Keyword</option>
+            <option value="semantic">Semantic (load model first)</option>
+            <option value="hybrid">Hybrid</option>
+          </select>
+          <button id="compareRetrievalBtn" type="button" class="ghost">Compare strategies</button>
+          <div id="retrievalComparison" class="rag-tool-output" aria-live="polite"></div>
+          <button id="buildKnowledgeGraphBtn" type="button" class="ghost">Map knowledge graph</button>
+          <div id="knowledgeGraphOutput" class="rag-tool-output" aria-live="polite"></div>
+        </div>
+        <div id="ragList" class="rag-list"></div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="exportMdBtn" title="Export chat as Markdown">Exp .MD</button>
+        <button id="exportTxtBtn" title="Export active chat as plain text">Exp .TXT</button>
+        <button id="exportHtmlBtn" title="Export active chat as HTML">Exp .HTML</button>
+        <button id="exportJsonBtn" title="Export all chats as JSON">Exp .JSON</button>
+        <button id="importJsonBtn" title="Import chats from JSON">Import</button>
+        <input id="importJsonInput" type="file" accept=".json" hidden aria-label="Choose a conversations JSON file" />
+      </div>
+    </aside>
+    <div id="sidebarBackdrop" class="sidebar-backdrop" hidden aria-hidden="true"></div>
+
+    <!-- Main Content Column -->
+    <main id="main" class="main" tabindex="-1">
+      <!-- Top Header Bar -->
+      <header class="header">
+        <div class="header-left">
+          <button id="toggleSidebarBtn" class="ghost" type="button" title="Toggle conversation sidebar" aria-label="Toggle conversation sidebar" aria-controls="sidebar" aria-expanded="true">☰</button>
+          <div class="brand">
+            <span class="logo-badge">AI</span>
+              <h1>Local Browser AI Studio</h1>
+          </div>
+          <select id="headerEngineSelect" class="engine-select" title="Switch Inference Engine">
+            <option value="nano">Chrome Gemini Nano</option>
+            <option value="webllm">WebLLM (WebGPU)</option>
+            <option value="wllama">wllama (GGUF)</option>
+            <option value="transformers">Transformers.js v4 (ONNX)</option>
+            <option value="litert">LiteRT-LM.js (Gemma 4)</option>
+            <option value="lmstudio">LM Studio / OpenAI</option>
+          </select>
+        </div>
+
+        <div class="header-center">
+          <div class="tabs" role="tablist">
+            <button id="tab-chat" class="tab-btn active" data-tab="chat" role="tab" aria-selected="true" aria-controls="view-chat" tabindex="0">Chat</button>
+            <button id="tab-tasks" class="tab-btn" data-tab="tasks" role="tab" aria-selected="false" aria-controls="view-tasks" tabindex="-1">Summarizer / Tasks</button>
+            <button id="tab-email" class="tab-btn" data-tab="email" role="tab" aria-selected="false" aria-controls="view-email" tabindex="-1">Email Writer</button>
+            <button id="tab-csv" class="tab-btn" data-tab="csv" role="tab" aria-selected="false" aria-controls="view-csv" tabindex="-1">Batch CSV</button>
+            <button id="tab-arena" class="tab-btn" data-tab="arena" role="tab" aria-selected="false" aria-controls="view-arena" tabindex="-1">Prompt Arena</button>
+            <button id="tab-formatter" class="tab-btn" data-tab="formatter" role="tab" aria-selected="false" aria-controls="view-formatter" tabindex="-1">Formatter</button>
+            <button id="tab-tools" class="tab-btn" data-tab="tools" role="tab" aria-selected="false" aria-controls="view-tools" tabindex="-1">More Tools</button>
+          </div>
+        </div>
+
+        <div id="storageRecoveryModal" class="modal-backdrop" aria-hidden="true">
+          <div class="modal" role="dialog" aria-modal="true" aria-labelledby="storageRecoveryTitle">
+            <div class="modal-header">
+              <strong id="storageRecoveryTitle">Saved data needs attention</strong>
+              <button id="closeStorageRecoveryBtn" class="ghost" aria-label="Close saved data notice">✕</button>
+            </div>
+            <div class="modal-body">
+              <p id="storageRecoveryMessage"></p>
+              <ul id="storageIssueList" class="storage-issue-list"></ul>
+              <div class="storage-recovery-actions">
+                <button id="exportDamagedStorageBtn">Export saved data</button>
+                <button id="resetDamagedStorageBtn" class="danger">Reset invalid data</button>
+              </div>
+              <p class="storage-recovery-note">Export keeps a copy of the original values. Reset only removes the affected saved entries; your current session remains available.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="ragInspectorModal" class="modal-backdrop" aria-hidden="true">
+          <div class="modal rag-inspector-modal" role="dialog" aria-modal="true" aria-labelledby="ragInspectorTitle">
+            <div class="modal-header">
+              <strong id="ragInspectorTitle">Knowledge source</strong>
+              <button id="closeRagInspectorBtn" class="ghost" aria-label="Close knowledge source">✕</button>
+            </div>
+            <div class="modal-body">
+              <p id="ragInspectorSummary" class="rag-inspector-summary"></p>
+              <div id="ragInspectorScores" class="rag-inspector-scores"></div>
+              <pre id="ragInspectorText" class="rag-inspector-text"></pre>
+              <details class="rag-version-history">
+                <summary>Previous document versions</summary>
+                <select id="ragVersionSelect" aria-label="Previous document versions"><option value="">Choose version…</option></select>
+                <pre id="ragVersionText" class="rag-inspector-text"></pre>
+              </details>
+              <div class="rag-inspector-rename">
+                <input id="ragRenameInput" type="text" aria-label="New document name" />
+                <button id="renameRagDocBtn" type="button">Rename source</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="importPreviewModal" class="modal-backdrop" aria-hidden="true">
+          <div class="modal import-preview-modal" role="dialog" aria-modal="true" aria-labelledby="importPreviewTitle">
+            <div class="modal-header">
+              <strong id="importPreviewTitle">Review conversations to import</strong>
+              <button id="closeImportPreviewBtn" class="ghost" aria-label="Close import preview">✕</button>
+            </div>
+            <div class="modal-body">
+              <p id="importPreviewSummary"></p>
+              <div class="import-mode-options">
+                <label><input type="radio" name="importMode" value="merge" checked /> Merge with current chats</label>
+                <label><input type="radio" name="importMode" value="replace" /> Replace current chats</label>
+              </div>
+              <div id="importPreviewList" class="import-preview-list"></div>
+              <div class="storage-recovery-actions">
+                <button id="cancelImportBtn">Cancel</button>
+                <button id="applyImportBtn" class="primary">Import selected</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="header-right">
+          <span id="statusBadge" class="badge" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="statusText">Initializing…</span></span>
+          <span id="hwBadge" class="badge hw-text-desktop" title="Hardware Capabilities">Checking GPU…</span>
+          <button id="persistBtn" title="Request persistent browser storage">Persist Cache</button>
+          <button id="openSettingsBtn" title="Engine & Model Settings">⚙ Settings</button>
+          <button id="openDiagBtn" title="Hardware & API Diagnostics">Diagnostics</button>
+          <button id="stopGenerationBtn" class="danger" type="button" hidden>Stop generation</button>
+        </div>
+      </header>
+
+      <div id="offlineBanner" class="offline-banner" role="status" aria-live="polite" hidden>
+        You’re offline. The studio shell is available; cloud-hosted model libraries may need a connection.
+      </div>
+
+      <!-- Live Context Window Meter -->
+      <div class="context-bar-wrap">
+        <span id="contextLabel">Context Window:</span>
+        <div class="context-track" role="progressbar" aria-label="Estimated context window use" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="contextFill" class="context-fill"></div></div>
+        <span id="contextText" class="mono">0 / 6144 tokens (0%)</span>
+      </div>
+
+      <!-- Compact & Continue Banner (shown >= 85%) -->
+      <div id="compactBanner" class="compact-banner">
+        <span>⚠ Context window is nearly full (≥ 85%). Compact older messages to keep chatting smoothly.</span>
+        <button id="compactBtn" class="primary" style="padding:4px 10px;font-size:11.5px;">Compact &amp; Continue</button>
+      </div>
+
+      <!-- TAB 1: CHAT VIEW -->
+      <section id="view-chat" class="view-pane active" role="tabpanel" aria-labelledby="tab-chat">
+        <div id="chatScroll" class="chat-scroll">
+          <div id="chatInner" class="chat-inner"></div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="composer-inner">
+            <!-- Sampling Mode Pill Bar + Toggles -->
+            <div class="pill-bar">
+              <div class="pill-group" id="samplingPills">
+                <span style="font-size:11px;color:var(--text-dim);margin-right:2px;">Mode:</span>
+                <button class="pill" data-mode="most-predictable" aria-pressed="false">most-predictable</button>
+                <button class="pill" data-mode="predictable" aria-pressed="false">predictable</button>
+                <button class="pill active" data-mode="balanced" aria-pressed="true">balanced</button>
+                <button class="pill" data-mode="creative" aria-pressed="false">creative</button>
+                <button class="pill" data-mode="most-creative" aria-pressed="false">most-creative</button>
+              </div>
+              <div class="pill-group">
+                <button id="piiToggleBtn" class="pill" type="button" aria-pressed="false" title="Redact emails, phones, IPs & API keys before sending">PII Redact: Off</button>
+                <button id="privacyReviewToggle" class="pill active" type="button" aria-pressed="true" title="Review messages containing likely sensitive text before sending">Privacy Review: On</button>
+                <button id="schemaToggleBtn" class="pill" type="button" aria-pressed="false" title="Toggle Structured JSON Schema Output">JSON Schema</button>
+              </div>
+            </div>
+
+            <!-- Structured JSON Schema Drawer -->
+            <div id="schemaBox" class="schema-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--sky);">
+                <span>Structured JSON Output Constraint (schema passed to Gemini Nano / prompt)</span>
+                <button id="resetSchemaBtn" class="ghost" style="padding:2px 6px;font-size:11px;">Default</button>
+              </div>
+              <textarea id="schemaInput" rows="3" class="mono" aria-label="JSON output schema" style="font-size:11.5px;">{
+  "type": "object",
+  "properties": {
+    "summary": { "type": "string" },
+    "sentiment": { "type": "string", "enum": ["positive", "neutral", "negative"] }
+  },
+  "required": ["summary", "sentiment"]
+}</textarea>
+            </div>
+
+            <details class="thread-instructions">
+<summary>Conversation instructions <span>Optional · overrides the global system prompt for this chat</span></summary>
+<textarea id="threadInstructionInput" rows="2" aria-label="Conversation-specific instructions" placeholder="How should the assistant behave in this conversation?"></textarea>
+            </details>
+
+            <!-- Attachment Chips -->
+            <div id="attachments" class="attachments"></div>
+            <div id="ragContextInfo" class="rag-context-info" role="status" aria-live="polite" hidden></div>
+
+            <!-- Composer Input Box -->
+            <div class="composer-box">
+              <div id="slashMenu" class="slash-menu">
+                <button class="slash-item" data-slash="/json ">/json <span>Strict JSON reply</span></button>
+                <button class="slash-item" data-slash="/bullets ">/bullets <span>Concise bullet points</span></button>
+                <button class="slash-item" data-slash="/eli5 ">/eli5 <span>Explain like I'm 5</span></button>
+                <button class="slash-item" data-slash="/proofread ">/proofread <span>Fix grammar & clarity</span></button>
+                <button class="slash-item" data-slash="/translate-es ">/translate-es <span>Translate to Spanish</span></button>
+              </div>
+              <textarea id="composerInput" class="composer-textarea" rows="1" aria-label="Message to local AI" placeholder="Message local AI… (Type / for slash commands, Enter to send, Shift+Enter for newline)"></textarea>
+              <div class="composer-toolbar">
+                <div class="pill-group">
+                  <button id="attachFileBtn" class="ghost" title="Attach image, audio, or text file">📎 Attach</button>
+                  <input id="attachFileInput" type="file" accept="image/*,audio/*,.txt,.md,.csv,.json,.log,.html,.htm,.pdf" multiple hidden aria-label="Choose message attachments" />
+                  <button id="screenCapBtn" class="ghost" title="Capture a screen frame">🖥 Screen</button>
+                  <button id="voiceBtn" class="ghost" title="Voice-to-Prompt (Push-to-Talk)">🎤 Voice</button>
+                </div>
+                <div class="pill-group">
+                  <span id="draftTokenBadge" class="draft-tokens">~0 tokens</span>
+                  <button id="stopBtn" class="danger" style="display:none;">Stop</button>
+                  <button id="sendBtn" class="primary">Send</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SUMMARIZER / TASKS VIEW -->
+      <section id="view-tasks" class="view-pane" role="tabpanel" aria-labelledby="tab-tasks">
+        <div class="pane-scroll">
+          <div class="pane-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+              <h2>Summarizer &amp; Quick Tasks</h2>
+              <span id="taskCacheBadge" class="badge">SHA-256 Cache Ready</span>
+            </div>
+            <div class="pill-group">
+              <select id="taskTypeSelect" aria-label="Quick task">
+                <option value="summarize">Summarize (Key Points)</option>
+                <option value="rewrite">Rewrite (Clearer &amp; Shorter)</option>
+                <option value="translate">Translate to Spanish</option>
+                <option value="multilingual">Multilingual side-by-side</option>
+                <option value="proofread">Proofread &amp; Fix Grammar</option>
+                <option value="detect">Detect Language</option>
+                <option value="transcript">Transcript to structured notes</option>
+                <option value="accessibility">Accessibility review</option>
+              </select>
+              <select id="taskLanguageSelect" aria-label="Translation language">
+                <option value="Spanish">Spanish</option><option value="French">French</option><option value="German">German</option><option value="Japanese">Japanese</option><option value="Arabic">Arabic</option><option value="Chinese">Chinese</option>
+              </select>
+              <select id="taskAudienceSelect" aria-label="Audience familiarity">
+                <option value="general reader">General reader</option><option value="beginner">Beginner</option><option value="technical expert">Technical expert</option><option value="young learner">Young learner</option>
+              </select>
+              <label class="inline-toggle"><input id="taskUncertaintyToggle" type="checkbox" /> Separate assumptions from supplied facts</label>
+              <select id="taskTemplateSelect" aria-label="Select a saved prompt template">
+                <option value="">Prompt templates…</option>
+              </select>
+              <button id="saveTaskTemplateBtn" type="button">Save prompt</button>
+              <button id="runTaskBtn" class="primary">Run Task</button>
+              <button id="clearTaskCacheBtn">Clear Cache</button>
+            </div>
+            <textarea id="taskInput" rows="7" aria-label="Text for the selected quick task" placeholder="Paste an article, log, or email here…"></textarea>
+            <div class="lab-actions">
+              <button id="queueTaskBtn" type="button">Add to local queue</button>
+              <button id="processQueueBtn" type="button">Run / resume queue</button>
+              <button id="retryQueueBtn" type="button">Retry failed</button>
+              <button id="cancelQueueBtn" class="danger" type="button">Pause queue</button>
+              <span id="queueStatus" class="lab-note" role="status">Queue is empty</span>
+            </div>
+            <div id="taskQueueList" class="lab-output"></div>
+            <div id="taskResultField" class="field">
+              <label><span>Result</span><span id="taskMeta" class="mono"></span></label>
+              <div id="taskOutput" class="md" style="min-height:120px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;"></div>
+            </div>
+          </div>
+
+          <div class="pane-card studio-lab">
+            <div class="lab-heading">
+              <div><span class="email-kicker">LOCAL WORKBENCH · 02</span><h2>Workflows, models &amp; project tools</h2></div>
+              <span class="badge">Private by default</span>
+            </div>
+            <div class="lab-grid">
+              <section class="lab-tool">
+                <h3>Reusable workflow</h3>
+                <p>Chain local prompt steps; each step receives the previous result.</p>
+                <input id="workflowNameInput" type="text" aria-label="Workflow recipe name" placeholder="Recipe name" />
+                <div class="workflow-steps">
+                  <select id="workflowStep1" aria-label="Workflow step 1">
+                    <option value="classify">Classify</option><option value="summarize" selected>Summarize</option><option value="rewrite">Rewrite</option><option value="proofread">Proofread</option><option value="format">Format as bullets</option>
+                  </select>
+                  <select id="workflowStep2" aria-label="Workflow step 2">
+                    <option value="none">No second step</option><option value="classify">Classify</option><option value="summarize">Summarize</option><option value="rewrite" selected>Rewrite</option><option value="proofread">Proofread</option><option value="format">Format as bullets</option>
+                  </select>
+                  <select id="workflowStep3" aria-label="Workflow step 3">
+                    <option value="none" selected>No third step</option><option value="classify">Classify</option><option value="summarize">Summarize</option><option value="rewrite">Rewrite</option><option value="proofread">Proofread</option><option value="format">Format as bullets</option>
+                  </select>
+                </div>
+                <select id="workflowBranchSelect" aria-label="Conditional third-step rule">
+                  <option value="always">Third step: always run</option><option value="positive">Third step: if step 1 says positive</option><option value="negative">Third step: if step 1 says negative</option><option value="uncertain">Third step: if step 1 is uncertain</option>
+                </select>
+                <div id="workflowMap" class="workflow-map" aria-live="polite"></div>
+                <select id="savedWorkflowSelect" aria-label="Saved workflows"><option value="">Saved recipes…</option></select>
+                <textarea id="workflowInput" rows="4" aria-label="Text to process with this workflow" placeholder="Text to process with this recipe…"></textarea>
+                <div class="lab-actions"><button id="saveWorkflowBtn" type="button">Save recipe</button><button id="runWorkflowBtn" class="primary" type="button">Run workflow</button></div>
+                <div id="workflowOutput" class="lab-output md" aria-live="polite"></div>
+              </section>
+
+              <section class="lab-tool">
+                <h3>Engine advisor &amp; benchmark</h3>
+                <p id="engineRecommendation">Checking this device’s capabilities…</p>
+                <div id="benchmarkEngines" class="benchmark-engines"></div>
+                <button id="runBenchmarkBtn" class="primary" type="button">Benchmark active engine</button>
+                <div id="benchmarkOutput" class="lab-output" aria-live="polite"></div>
+                <h4>My model card notes</h4>
+                <textarea id="modelCardNotesInput" rows="3" aria-label="Notes for the active model" placeholder="Strengths, limitations, supported tasks, known quirks…"></textarea>
+                <button id="saveModelCardBtn" type="button">Save notes for this model</button>
+                <div id="modelCardStatus" class="lab-note" aria-live="polite"></div>
+              </section>
+
+              <section class="lab-tool">
+                <h3>Prompt library &amp; history</h3>
+                <select id="promptLibrarySelect" aria-label="Saved prompts"><option value="">Choose a prompt…</option></select>
+                <input id="promptLibraryName" type="text" aria-label="Prompt name" placeholder="Prompt name" />
+                <textarea id="promptLibraryText" rows="4" aria-label="Reusable prompt instruction" placeholder="Reusable prompt instruction…"></textarea>
+                <div class="lab-actions"><button id="savePromptVersionBtn" type="button">Save new version</button><button id="deletePromptBtn" type="button">Delete prompt</button></div>
+                <select id="promptVersionSelect" aria-label="Prompt version history"><option value="">Version history…</option></select>
+                <div id="promptVersionPreview" class="lab-output"></div>
+                <textarea id="promptTestInput" rows="2" aria-label="Example input for prompt testing" placeholder="Example input for prompt testing…"></textarea>
+                <button id="testSavedPromptBtn" type="button">Run prompt test</button>
+                <div id="promptTestOutput" class="lab-output" aria-live="polite"></div>
+              </section>
+
+              <section class="lab-tool">
+                <h3>Approve a local action</h3>
+                <p>The model can propose a copy or text-file action; nothing runs until you approve it.</p>
+                <textarea id="toolRequestInput" rows="3" aria-label="Describe the text or action to prepare" placeholder="Describe the text or action you want prepared…"></textarea>
+                <button id="proposeToolActionsBtn" type="button">Prepare action proposal</button>
+                <div id="toolProposalList" class="tool-proposal-list" aria-live="polite"></div>
+              </section>
+
+              <section class="lab-tool">
+                <h3>Project bundle</h3>
+                <p>Export selected chats, prompts, and recipes. API keys are always excluded.</p>
+                <div class="lab-actions"><button id="exportProjectBundleBtn" type="button">Export bundle</button><button id="importProjectBundleBtn" type="button">Import bundle</button>                <input id="projectBundleInput" type="file" accept=".json,application/json" hidden aria-label="Choose a project bundle JSON file" /></div>
+                <span id="bundleStatus" class="lab-note" role="status"></span>
+              </section>
+
+              <section class="lab-tool">
+                <h3>Local data &amp; cache</h3>
+                <p>Inspect approximate usage and browser caches; clearing cached model files may require a download again.</p>
+                <button id="openStorageDashboardBtn" type="button">Inspect local storage</button>
+                <button id="clearModelCachesBtn" class="danger" type="button">Clear model caches…</button>
+                <button id="clearLocalDataBtn" class="danger" type="button">Clear selected local data…</button>
+                <div id="storageDashboard" class="lab-output" aria-live="polite"></div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: EMAIL WRITER VIEW -->
+      <section id="view-email" class="view-pane" role="tabpanel" aria-labelledby="tab-email">
+        <div class="pane-scroll">
+          <div class="email-studio">
+            <div class="email-hero">
+              <div>
+                <span class="email-kicker">LOCAL WRITING DESK <span>·</span> 03</span>
+                <h2>Make every email sound like you.</h2>
+                <p>Draft from rough notes, reshape a draft, or write a thoughtful reply. Your chosen local engine does the writing.</p>
+              </div>
+              <div class="email-hero-mark" aria-hidden="true">✉</div>
+            </div>
+
+            <div class="email-layout">
+              <section class="email-compose-card" aria-labelledby="emailComposeTitle">
+                <div class="email-card-heading">
+                  <div>
+                    <span class="email-step">01 / COMPOSE</span>
+                    <h3 id="emailComposeTitle">What do you need to say?</h3>
+                  </div>
+                  <span class="email-local-badge"><span></span> Runs locally</span>
+                </div>
+
+                <div class="email-fields">
+                  <div class="field email-field-wide">
+                    <label for="emailModeSelect">I want to…</label>
+                    <select id="emailModeSelect">
+                      <option value="draft">Write a new email</option>
+                      <option value="rewrite">Rewrite an existing email</option>
+                      <option value="reply">Reply to an email</option>
+                      <option value="format">Format an email</option>
+                      <option value="grammar">Fix grammar &amp; spelling</option>
+                      <option value="polish">Polish grammar, clarity &amp; flow</option>
+                      <option value="shorten">Make it shorter</option>
+                      <option value="followup">Write a follow-up</option>
+                      <option value="apology">Write an apology</option>
+                      <option value="subjects">Suggest subject lines</option>
+                    </select>
+                  </div>
+
+                  <div class="field">
+                    <label for="emailRecipientInput">To <span>optional</span></label>
+                    <input id="emailRecipientInput" type="text" placeholder="Name, role, or relationship" />
+                  </div>
+                  <div class="field">
+                    <label for="emailSubjectInput">Subject <span>optional</span></label>
+                    <input id="emailSubjectInput" type="text" placeholder="Add one or let the AI suggest it" />
+                  </div>
+
+                  <div id="emailToneField" class="field">
+                    <label for="emailToneSelect">Tone</label>
+                    <select id="emailToneSelect">
+                      <option value="warm and natural">Warm &amp; natural</option>
+                      <option value="professional and polished">Professional</option>
+                      <option value="friendly and conversational">Friendly</option>
+                      <option value="confident and persuasive">Confident</option>
+                      <option value="tactful and diplomatic">Diplomatic</option>
+                      <option value="empathetic and considerate">Empathetic</option>
+                      <option value="direct and concise">Direct</option>
+                    </select>
+                  </div>
+                  <div id="emailLengthField" class="field">
+                    <label for="emailLengthSelect">Length</label>
+                    <select id="emailLengthSelect">
+                      <option value="concise">Concise</option>
+                      <option value="standard" selected>Standard</option>
+                      <option value="detailed">Detailed</option>
+                    </select>
+                  </div>
+
+                  <div id="emailGoalField" class="field email-field-wide">
+                    <label for="emailGoalInput">Goal &amp; key details <span>what should the email accomplish?</span></label>
+                    <textarea id="emailGoalInput" rows="4" placeholder="Share the purpose, important facts, dates, or points to include…"></textarea>
+                  </div>
+
+                  <div class="field email-field-wide">
+                    <label for="emailSourceInput">Existing email or context <span>needed for edits and replies</span></label>
+                    <textarea id="emailSourceInput" rows="5" placeholder="Paste an email to rewrite, format, correct, or reply to. For a new email, add rough notes here."></textarea>
+                  </div>
+
+                  <div class="field email-field-wide">
+                    <label for="emailSignoffInput">Sign off <span>optional</span></label>
+                    <input id="emailSignoffInput" type="text" placeholder="e.g. Thanks, Alex" />
+                  </div>
+                </div>
+                <details class="writing-profile">
+                  <summary>My private writing profile <span>Optional · saved only on this device</span></summary>
+                  <p>Paste examples you approve. The profile is editable and used only when you write an email.</p>
+                  <textarea id="writingProfileInput" rows="4" aria-label="Examples for your private writing profile" placeholder="Add a few examples of your preferred phrasing, warmth, and sign-off…"></textarea>
+                  <div class="lab-actions"><button id="saveWritingProfileBtn" type="button">Save profile</button><button id="clearWritingProfileBtn" type="button">Delete profile</button><span id="writingProfileStatus" class="lab-note"></span></div>
+                </details>
+
+                <div class="email-compose-footer">
+                  <p>We’ll preserve your facts and use clear placeholders rather than invent missing details.</p>
+                  <div>
+                    <button id="emailClearBtn" type="button">Clear</button>
+                    <button id="emailGenerateBtn" class="primary" type="button"><span aria-hidden="true">✦</span> <span id="emailGenerateLabel">Write email</span></button>
+                  </div>
+                </div>
+              </section>
+
+              <section class="email-result-card" aria-labelledby="emailResultTitle">
+                <div class="email-card-heading">
+                  <div>
+                    <span class="email-step">02 / YOUR DRAFT</span>
+                    <h3 id="emailResultTitle">Ready when you are.</h3>
+                  </div>
+                  <span id="emailMeta" class="email-meta mono"></span>
+                </div>
+                <div id="emailOutputEmpty" class="email-empty">
+                  <div class="email-empty-icon" aria-hidden="true">↗</div>
+                  <strong>Your email will appear here</strong>
+                  <p>Choose a writing task, add what you know, and let your local model shape the words.</p>
+                </div>
+                <div id="emailOutput" class="email-output md" aria-live="polite" hidden></div>
+                <div class="email-result-footer">
+                  <span id="emailStatus" class="email-status">No email generated yet</span>
+                  <button id="emailCopyBtn" type="button" disabled>Copy email</button>
+                </div>
+                <div class="email-analysis">
+                  <button id="emailDiffBtn" type="button" disabled>Compare tone &amp; length</button>
+                  <button id="emailFactsBtn" type="button" disabled>Check fact preservation</button>
+                  <button id="emailVisualDiffBtn" type="button" disabled>Show wording changes</button>
+                  <div id="emailAnalysisOutput" class="lab-output" aria-live="polite"></div>
+                  <div id="emailVisualDiffOutput" class="email-visual-diff" aria-live="polite"></div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: BATCH CSV VIEW -->
+      <section id="view-csv" class="view-pane" role="tabpanel" aria-labelledby="tab-csv">
+        <div class="pane-scroll">
+          <div class="pane-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+              <h2>Batch CSV Row Processor</h2>
+              <div class="pill-group">
+                <button id="csvLoadSampleBtn">Load Sample CSV</button>
+                <button id="csvUploadBtn">Upload .CSV</button>
+                <input id="csvFileInput" type="file" accept=".csv" hidden aria-label="Choose a CSV file" />
+                <button id="csvDownloadBtn" disabled>Download Enriched CSV</button>
+                <button id="csvResumeBtn" type="button" hidden>Resume saved batch</button>
+                <button id="csvRetryBtn" type="button" hidden>Retry failed rows</button>
+              </div>
+            </div>
+            <textarea id="csvRawInput" rows="5" class="mono" aria-label="CSV data to process" placeholder="text,category&#10;I love how fast local AI runs!,feedback&#10;The app crashed on startup.,bug"></textarea>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+              <input id="csvInstructionInput" type="text" aria-label="Instruction to apply to each CSV row" style="flex:1;min-width:240px;" value="Classify sentiment as Positive, Neutral, or Negative." placeholder="Instruction for each row…" />
+              <label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;">
+                <input id="csvJsonCheck" type="checkbox" checked /> JSON Output
+              </label>
+              <label style="font-size:12px;display:inline-flex;align-items:center;gap:5px;" title="A resumable copy of this batch is saved in this browser.">
+                <input id="csvPersistToggle" type="checkbox" checked /> Save progress locally
+              </label>
+              <button id="csvRunBtn" class="primary">Process Rows</button>
+            </div>
+            <div class="progress-wrap">
+              <div style="display:flex;justify-content:space-between;">
+                <span id="csvStatusText" role="status" aria-live="polite">Idle</span>
+                <span id="csvPctText" class="mono">0%</span>
+              </div>
+              <div id="csvProgressTrack" class="progress-track" role="progressbar" aria-label="CSV batch progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="csvProgressFill" class="progress-fill"></div></div>
+            </div>
+            <div id="csvTableWrap" class="csv-table-wrap"></div>
+            <p class="lab-note">Resumable progress stays in this browser’s local storage; use Export to keep a separate copy.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: PROMPT ARENA VIEW -->
+      <section id="view-arena" class="view-pane" role="tabpanel" aria-labelledby="tab-arena">
+        <div class="pane-scroll">
+          <div class="pane-card">
+            <h2>Side-by-Side Prompt Arena</h2>
+            <div class="arena-grid">
+              <div class="arena-col">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong style="color:var(--sky);">Variant A</strong>
+                  <select id="arenaModeA" aria-label="Sampling mode for variant A">
+                    <option value="most-predictable" selected>most-predictable</option>
+                    <option value="predictable">predictable</option>
+                    <option value="balanced">balanced</option>
+                    <option value="creative">creative</option>
+                    <option value="most-creative">most-creative</option>
+                  </select>
+                </div>
+                <textarea id="arenaSysA" rows="2" aria-label="System instructions for variant A">You are a concise, strictly factual assistant. Answer in bullet points.</textarea>
+                <div id="arenaOutA" class="arena-out md"></div>
+                <div id="arenaMetaA" class="mono" style="font-size:11px;color:var(--text-dim);"></div>
+              </div>
+              <div class="arena-col">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong style="color:var(--emerald);">Variant B</strong>
+                  <select id="arenaModeB" aria-label="Sampling mode for variant B">
+                    <option value="most-predictable">most-predictable</option>
+                    <option value="predictable">predictable</option>
+                    <option value="balanced">balanced</option>
+                    <option value="creative" selected>creative</option>
+                    <option value="most-creative">most-creative</option>
+                  </select>
+                </div>
+                <textarea id="arenaSysB" rows="2" aria-label="System instructions for variant B">You are a creative strategist who explains ideas with vivid analogies.</textarea>
+                <div id="arenaOutB" class="arena-out md"></div>
+                <div id="arenaMetaB" class="mono" style="font-size:11px;color:var(--text-dim);"></div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;">
+              <input id="arenaPromptInput" type="text" aria-label="Prompt to compare" style="flex:1;min-width:0;" placeholder="Enter a prompt to compare Variant A and Variant B…" />
+              <button id="arenaRunBtn" class="primary">Compare Both</button>
+            </div>
+            <div class="arena-evaluation">
+              <label for="arenaRubricInput">Evaluation rubric</label>
+              <input id="arenaRubricInput" type="text" value="Clarity, correctness, usefulness, and following the prompt" />
+              <button id="arenaEvaluateBtn" type="button">Evaluate both responses</button>
+              <div id="arenaEvaluationOutput" class="lab-output md" aria-live="polite"></div>
+            </div>
+          </main>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Slide-over Right Drawer: Engine & Model Settings -->
+  <aside id="settingsDrawer" class="drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="settingsDrawerTitle" inert>
+    <div class="drawer-header">
+      <strong id="settingsDrawerTitle" style="font-size:14.5px;">Engine &amp; Model Settings</strong>
+      <button id="closeSettingsBtn" class="ghost" aria-label="Close engine settings">✕</button>
+    </div>
+    <div class="drawer-body">
+      <section class="pwa-tools" aria-labelledby="pwaToolsTitle">
+        <div>
+          <strong id="pwaToolsTitle">Install &amp; notifications</strong>
+          <p>Install this studio for quick access. Offline alerts are optional and only appear after you allow them.</p>
+        </div>
+        <div class="pwa-tools-actions">
+          <button id="installAppBtn" type="button" hidden>Install app</button>
+          <button id="enableNotificationsBtn" type="button">Enable notifications</button>
+          <button id="updateAppBtn" type="button" hidden>Update app</button>
+        </div>
+        <span id="pwaStatus" class="pwa-status" role="status" aria-live="polite">Checking install support…</span>
+      </section>
+      <label class="api-key-persistence no-network-toggle">
+        <input id="noNetworkModeToggle" type="checkbox" />
+        <span><strong>Block remote model/document requests</strong><small>Active model data stays in this browser; loopback LM Studio remains allowed. External model/package downloads are blocked.</small></span>
+      </label>
+      <span id="noNetworkStatus" class="pwa-status" role="status" aria-live="polite">Remote requests allowed</span>
+
+      <div class="field">
+        <label for="drawerEngineSelect">Active Engine</label>
+        <select id="drawerEngineSelect" aria-label="Active inference engine">
+          <option value="nano">Chrome Gemini Nano (Built-in)</option>
+          <option value="webllm">WebLLM (WebGPU · MLC Models)</option>
+          <option value="wllama">wllama (GGUF · Disk / Hugging Face)</option>
+          <option value="transformers">Transformers.js v4 (ONNX)</option>
+          <option value="litert">LiteRT-LM.js (Gemma 4 .litertlm)</option>
+          <option value="lmstudio">LM Studio / OpenAI-Compatible</option>
+        </select>
+      </div>
+
+      <div class="engine-controls">
+        <div class="field">
+          <label for="requestTimeoutInput">Request timeout (seconds) <span>0 disables timeout</span></label>
+          <input id="requestTimeoutInput" type="number" min="0" max="3600" step="5" value="120" />
+        </div>
+        <div class="field">
+          <label for="maxOutputTokensInput">Maximum output tokens</label>
+          <input id="maxOutputTokensInput" type="number" min="16" max="8192" step="16" value="512" />
+        </div>
+      </div>
+      <div class="engine-presets">
+        <strong>Engine presets</strong>
+        <div class="engine-preset-controls">
+          <input id="enginePresetName" type="text" aria-label="Engine preset name" placeholder="Preset name" />
+          <button id="saveEnginePresetBtn" type="button">Save current</button>
+        </div>
+        <div class="engine-preset-controls">
+          <select id="enginePresetSelect" aria-label="Saved engine presets"><option value="">Choose preset…</option></select>
+          <button id="loadEnginePresetBtn" type="button">Load</button>
+          <button id="deleteEnginePresetBtn" type="button">Delete</button>
+        </div>
+      </div>
+
+      <!-- Shared Runtime Load Progress -->
+      <div id="runtimeProgressWrap" class="progress-wrap" style="display:none;">
+        <div style="display:flex;justify-content:space-between;gap:8px;">
+          <span id="runtimeProgressLabel" role="status" aria-live="polite" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Idle</span>
+          <span id="runtimeProgressPct" class="mono">0%</span>
+        </div>
+        <div id="runtimeProgressTrack" class="progress-track" role="progressbar" aria-label="Model loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="runtimeProgressFill" class="progress-fill"></div></div>
+      </div>
+
+      <!-- 1. Chrome Gemini Nano Panel -->
+      <div id="panel-nano" class="engine-panel active">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:12.5px;color:var(--sky);">Chrome Gemini Nano</strong>
+          <span id="webMcpBadge" class="badge">WebMCP: checking…</span>
+        </div>
+        <div class="field">
+          <label for="personaPresetSelect">Persona / System Prompt Preset</label>
+          <select id="personaPresetSelect" aria-label="Persona or system prompt preset">
+            <option value="You are a concise, helpful local AI assistant.">Concise Assistant</option>
+            <option value="You are a senior software engineer. Provide clean, minimal, well-commented code.">Code Reviewer</option>
+            <option value="You are a strict data extractor. Output valid JSON only.">JSON Extractor</option>
+            <option value="Summarize everything into crisp bullet points with bold key terms.">Bullet Summarizer</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="systemPromptInput">System Prompt</label>
+          <textarea id="systemPromptInput" rows="3" aria-label="Global system prompt">You are a concise, helpful local AI assistant.</textarea>
+        </div>
+        <div class="field">
+          <label for="tempSlider"><span>Temperature</span><span id="tempVal" class="mono">0.7</span></label>
+          <input id="tempSlider" type="range" min="0" max="2" step="0.1" value="0.7" aria-label="Temperature" />
+        </div>
+        <div class="field">
+          <label for="topKSlider"><span>Top-K</span><span id="topKVal" class="mono">40</span></label>
+          <input id="topKSlider" type="range" min="1" max="128" step="1" value="40" aria-label="Top-K sampling limit" />
+        </div>
+        <button id="initNanoBtn" class="primary">Initialize / Reload Gemini Nano</button>
+      </div>
+
+      <!-- 2. WebLLM Panel -->
+      <div id="panel-webllm" class="engine-panel">
+        <strong style="font-size:12.5px;color:var(--sky);">WebLLM (@mlc-ai/web-llm)</strong>
+        <div class="field">
+          <label for="webllmModelSelect">Curated MLC Model</label>
+          <select id="webllmModelSelect" aria-label="Curated WebLLM model">
+            <option value="SmolLM2-360M-Instruct-q4f16_1-MLC">SmolLM2-360M-Instruct (Tiny / Fast)</option>
+            <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" selected>Qwen2.5-1.5B-Instruct (Balanced)</option>
+            <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Llama-3.2-1B-Instruct (Fast)</option>
+            <option value="Llama-3.2-3B-Instruct-q4f16_1-MLC">Llama-3.2-3B-Instruct (Strong)</option>
+            <option value="Phi-3.5-mini-instruct-q4f16_1-MLC">Phi-3.5-mini-instruct (Reasoning)</option>
+            <option value="gemma-2-2b-it-q4f16_1-MLC">Gemma-2-2B-it (Google)</option>
+            <option value="custom">Custom MLC Model ID…</option>
+          </select>
+        </div>
+        <input id="webllmCustomInput" type="text" aria-label="Custom WebLLM model ID" placeholder="Custom MLC ID (e.g. Qwen2.5-0.5B-Instruct-q4f16_1-MLC)" style="display:none;" />
+        <button id="loadWebLLMBtn" class="primary">Load WebLLM Model</button>
+        <p style="font-size:11px;color:var(--text-dim);">Lazy-loads from <code>esm.run/@mlc-ai/web-llm</code>. Requires WebGPU.</p>
+      </div>
+
+      <!-- 3. wllama GGUF Panel -->
+      <div id="panel-wllama" class="engine-panel">
+        <strong style="font-size:12.5px;color:var(--sky);">wllama (GGUF · llama.cpp)</strong>
+        <div class="field">
+          <label for="wllamaFileInput">Local .gguf File from Disk</label>
+          <input id="wllamaFileInput" type="file" accept=".gguf" aria-label="Local GGUF model file" />
+        </div>
+        <div class="field">
+          <label for="wllamaPresetSelect">Hugging Face Quick-Pick</label>
+          <select id="wllamaPresetSelect" aria-label="Hugging Face GGUF preset">
+            <option value="LiquidAI/LFM2.5-350M-GGUF|LFM2.5-350M-Q4_K_M.gguf">LiquidAI/LFM2.5-350M-GGUF (Q4_K_M)</option>
+            <option value="ggml-org/models|tinyllamas/stories15M-q4_0.gguf">tinyllamas 15M (Quick Test)</option>
+          </select>
+        </div>
+        <input id="wllamaRepoInput" type="text" aria-label="Hugging Face repository" value="LiquidAI/LFM2.5-350M-GGUF" placeholder="HF Repo" />
+        <input id="wllamaFilenameInput" type="text" aria-label="Hugging Face GGUF filename" value="LFM2.5-350M-Q4_K_M.gguf" placeholder="Filename.gguf" />
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="field">
+            <label for="wllamaCtxSelect">n_ctx</label>
+            <select id="wllamaCtxSelect" aria-label="GGUF context length">
+              <option value="2048">2048</option>
+              <option value="4096" selected>4096</option>
+              <option value="8192">8192</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="wllamaGpuInput">n_gpu_layers</label>
+            <input id="wllamaGpuInput" type="number" min="0" max="99" value="99" aria-label="GPU layers to offload" />
+          </div>
+        </div>
+        <button id="loadWllamaHfBtn" class="primary">Load GGUF from Hugging Face</button>
+      </div>
+
+      <!-- 4. Transformers.js v4 Panel -->
+      <div id="panel-transformers" class="engine-panel">
+        <strong style="font-size:12.5px;color:var(--sky);">Transformers.js v4 (ONNX)</strong>
+        <div class="field">
+          <label for="transformersModelSelect">ONNX Community Model</label>
+          <select id="transformersModelSelect" aria-label="Transformers.js ONNX model">
+            <option value="onnx-community/SmolLM2-135M-Instruct-ONNX">SmolLM2-135M-Instruct-ONNX (Tiny)</option>
+            <option value="onnx-community/Qwen2.5-0.5B-Instruct-ONNX" selected>Qwen2.5-0.5B-Instruct-ONNX (Fast)</option>
+            <option value="onnx-community/Llama-3.2-1B-Instruct-ONNX">Llama-3.2-1B-Instruct-ONNX</option>
+          </select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div class="field">
+            <label for="transformersDeviceSelect">Device</label>
+            <select id="transformersDeviceSelect" aria-label="Transformers.js device">
+              <option value="webgpu" selected>webgpu</option>
+              <option value="wasm">wasm</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="transformersDtypeSelect">dtype</label>
+            <select id="transformersDtypeSelect" aria-label="Transformers.js data type">
+              <option value="q4f16" selected>q4f16</option>
+              <option value="q8">q8</option>
+              <option value="q4">q4</option>
+            </select>
+          </div>
+        </div>
+        <button id="loadTransformersBtn" class="primary">Load ONNX Pipeline</button>
+      </div>
+
+      <!-- 5. LiteRT-LM.js Panel -->
+      <div id="panel-litert" class="engine-panel">
+        <strong style="font-size:12.5px;color:var(--sky);">LiteRT-LM.js (@litert-lm/core)</strong>
+        <div class="field">
+          <label for="litertUrlInput">Model Preset / URL</label>
+          <input id="litertUrlInput" type="text" value="hf://litert-community/gemma-4-E2B-it-litert-lm" aria-label="LiteRT model URL or preset" />
+        </div>
+        <div class="field">
+          <label for="litertFileInput">Or Load Local .litertlm File</label>
+          <input id="litertFileInput" type="file" accept=".litertlm" aria-label="Local LiteRT model file" />
+        </div>
+        <button id="loadLitertBtn" class="primary">Initialize LiteRT-LM</button>
+        <p style="font-size:11px;color:var(--text-dim);">Lazy-loads <code>https://cdn.jsdelivr.net/npm/@litert-lm/core/+esm</code> on demand.</p>
+      </div>
+
+      <!-- 6. LM Studio / OpenAI-Compatible Panel -->
+      <div id="panel-lmstudio" class="engine-panel">
+        <strong style="font-size:12.5px;color:var(--sky);">LM Studio / OpenAI-Compatible</strong>
+        <div class="field">
+          <label for="lmBaseUrlInput">Base URL</label>
+          <input id="lmBaseUrlInput" type="url" value="http://localhost:1234/v1" aria-label="LM Studio base URL" />
+        </div>
+        <div class="field">
+          <label for="lmModelInput">Model Name</label>
+          <input id="lmModelInput" type="text" value="local-model" aria-label="LM Studio model name" placeholder="e.g. local-model or gpt-4o-mini" />
+        </div>
+        <div class="field">
+          <label for="lmApiKeyInput">API Key (optional for LM Studio)</label>
+          <input id="lmApiKeyInput" type="password" autocomplete="off" aria-label="Optional LM Studio API key" placeholder="Optional Bearer token" />
+        </div>
+        <label class="api-key-persistence">
+          <input id="persistApiKeyToggle" type="checkbox" />
+          <span><strong>Remember API key on this device</strong><small>Off by default. Browser storage is not encrypted.</small></span>
+        </label>
+        <button id="testLmBtn" class="primary">Test Connection</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Slide-over Sandboxed HTML/SVG Preview Drawer -->
+  <aside id="previewDrawer" class="drawer wide" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="previewDrawerTitle" inert>
+    <div class="drawer-header">
+      <strong id="previewDrawerTitle" style="font-size:14px;">Sandboxed Live Preview</strong>
+      <button id="closePreviewBtn" class="ghost" aria-label="Close live preview">✕</button>
+    </div>
+    <div class="drawer-body" style="padding:12px;">
+      <iframe id="previewFrame" sandbox="allow-scripts" title="Live Code Preview"></iframe>
+    </div>
+  </aside>
+
+  <!-- Diagnostics Modal -->
+  <div id="diagModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="diagModalTitle">
+      <div class="modal-header">
+        <strong id="diagModalTitle">System &amp; Browser AI Diagnostics</strong>
+        <button id="closeDiagBtn" class="ghost" aria-label="Close diagnostics">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="diagRows"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+          <button id="copyInternalsBtn">Copy chrome://on-device-internals</button>
+          <button id="copyFlagsBtn">Copy chrome://flags</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="js/utils.js"></script>
+  <script src="js/document-tools.js"></script>
+  <script src="js/workspace-tools.js"></script>
+  <script src="js/app.js"></script>
+  <script src="pwa/register.js"></script>
+</body>
+</html>
